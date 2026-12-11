@@ -2,6 +2,7 @@ type SortableJob = {
   status: string
   scheduled_for: string | null
   updated_at?: string | null
+  completed_at?: string | null
 }
 
 const FINISHED_STATUSES = ['completed', 'cancelled']
@@ -9,7 +10,8 @@ const FINISHED_STATUSES = ['completed', 'cancelled']
 // Active jobs always sort above finished ones, regardless of date — an old
 // active job scheduled last week shouldn't be buried under jobs completed
 // yesterday. Within each group: active jobs follow the requested date sort
-// (soonest/latest first), finished jobs always show most-recently-updated first.
+// (soonest/latest first), finished jobs always show most recently finished first (completed_at, falling back
+// to updated_at for cancelled jobs).
 export function sortJobsActiveFirst<T extends SortableJob>(jobs: T[], ascending: boolean): T[] {
   return [...jobs].sort((a, b) => {
     const aActive = !FINISHED_STATUSES.includes(a.status)
@@ -22,8 +24,10 @@ export function sortJobsActiveFirst<T extends SortableJob>(jobs: T[], ascending:
       return ascending ? aTime - bTime : bTime - aTime
     }
 
-    const aTime = a.updated_at ? new Date(a.updated_at).getTime() : 0
-    const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0
+    const aStamp = a.completed_at ?? a.updated_at
+    const bStamp = b.completed_at ?? b.updated_at
+    const aTime = aStamp ? new Date(aStamp).getTime() : 0
+    const bTime = bStamp ? new Date(bStamp).getTime() : 0
     return bTime - aTime
   })
 }

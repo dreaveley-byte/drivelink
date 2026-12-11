@@ -23,12 +23,20 @@ export default async function DriverHistoryPage() {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const { data: jobs } = await supabase
+  const { data: jobsRaw } = await supabase
     .from('jobs')
-    .select('id, status, updated_at, pickup_address, dropoff_address, vehicle_year, vehicle_make, vehicle_model, stock_number, final_driver_pay_cents, estimated_driver_pay_cents, performance_bonus_cents, performance_bonus_override_cents, performance_bonus_eligible, job_types(name), organizations(name)')
+    .select('id, status, updated_at, completed_at, pickup_address, dropoff_address, vehicle_year, vehicle_make, vehicle_model, stock_number, final_driver_pay_cents, estimated_driver_pay_cents, performance_bonus_cents, performance_bonus_override_cents, performance_bonus_eligible, job_types(name), organizations(name)')
     .eq('driver_id', user.id)
     .in('status', ['completed', 'cancelled'])
     .order('updated_at', { ascending: false })
+
+  // Most recently finished first. updated_at can't be trusted for this (a
+  // bulk update can stamp many jobs at once), so prefer completed_at.
+  const jobs = [...(jobsRaw ?? [])].sort((a, b) => {
+    const at = new Date(a.completed_at ?? a.updated_at).getTime()
+    const bt = new Date(b.completed_at ?? b.updated_at).getTime()
+    return bt - at
+  })
 
   // Compute the real, approved reimbursement total directly from the
   // driver's own submitted expenses - excludes anything admin paid
@@ -99,7 +107,7 @@ export default async function DriverHistoryPage() {
                         {job.stock_number && ` · Stock #${job.stock_number}`}
                       </p>
                     )}
-                    <p className="text-xs text-gray-400 mt-0.5">{fmtDate(job.updated_at)}</p>
+                    <p className="text-xs text-gray-400 mt-0.5">{fmtDate(job.completed_at ?? job.updated_at)}</p>
                   </div>
                   <div className="flex flex-col items-end gap-1">
                     <span className="text-xs border border-gray-300 text-gray-700 rounded-full px-2.5 py-1 whitespace-nowrap">

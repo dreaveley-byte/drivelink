@@ -13,6 +13,7 @@ import JobMessageWatcher from '@/components/JobMessageWatcher'
 import { getUnreadJobChatSet } from '@/lib/unreadChat'
 import { formatCents } from '@/lib/pricing'
 import { sortJobsActiveFirst } from '@/lib/sortJobs'
+import { isOnMainList, monthStartUtc, vancouverNowYM } from '@/lib/jobMonths'
 import { getOutstandingLegalDocs } from '@/lib/legalGate'
 import LegalGateModal from '@/components/LegalGateModal'
 
@@ -169,11 +170,15 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
   const { data: jobsRaw } = await supabase
     .from('jobs')
-    .select('id, driver_id, status, scheduled_for, updated_at, archived_at, pickup_address, dropoff_address, recipient_name, vehicle_year, vehicle_make, vehicle_model, stock_number, vin, mileage, package_description, package_direction, package_size, special_instructions, customer_full_name, customer_phone, customer_address, estimated_distance_km, estimated_duration_minutes, estimated_dealer_cost_cents, pickup_gps_at, idle_since, created_at, job_types(name), driver:driver_id(full_name, photo_url)')
+    .select('id, driver_id, status, scheduled_for, updated_at, completed_at, dealer_paid_at, archived_at, pickup_address, dropoff_address, recipient_name, vehicle_year, vehicle_make, vehicle_model, stock_number, vin, mileage, package_description, package_direction, package_size, special_instructions, customer_full_name, customer_phone, customer_address, estimated_distance_km, estimated_duration_minutes, estimated_dealer_cost_cents, pickup_gps_at, idle_since, created_at, job_types(name), driver:driver_id(full_name, photo_url)')
     .is('archived_at', null)
     .order('scheduled_for', { ascending, nullsFirst: false })
 
   const jobs = sortJobsActiveFirst(jobsRaw ?? [], ascending)
+  // The list on screen: active + this month + anything not yet paid. Older
+  // finished, paid drives live under "Past months". Counts below use `jobs`.
+  const listMonthStartMs = monthStartUtc(vancouverNowYM()).getTime()
+  const listJobs = jobs.filter((j) => isOnMainList(j, listMonthStartMs, { checkApproval: false }))
 
   // Month-to-date counts for the summary cards at the top of the dashboard -
   // scheduled (still in the queue, no driver working it yet), in action
@@ -205,6 +210,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
       <div className="border-b border-gray-100 px-6 py-3">
         <div className="max-w-3xl mx-auto flex items-center gap-4 flex-wrap">
+          <Link href="/dashboard/past" className="text-sm text-gray-600 hover:text-gray-900">
+            Past months
+          </Link>
           <Link href="/dashboard/archived" className="text-sm text-gray-600 hover:text-gray-900">
             Archived
           </Link>
@@ -269,11 +277,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         )}
 
         <div className="space-y-3">
-          {jobs?.length === 0 && (
+          {listJobs.length === 0 && (
             <p className="text-sm text-gray-400 py-8 text-center">No jobs yet. Post your first one above.</p>
           )}
 
-          {jobs?.map((job) => {
+          {listJobs.map((job) => {
             const jobTypeName = Array.isArray(job.job_types) ? job.job_types[0]?.name : (job.job_types as { name: string } | null)?.name
             const driverInfo = Array.isArray(job.driver) ? job.driver[0] : (job.driver as { full_name: string; photo_url: string | null } | null)
             const isFinished = job.status === 'completed' || job.status === 'cancelled'

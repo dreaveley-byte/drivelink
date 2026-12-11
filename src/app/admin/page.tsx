@@ -14,6 +14,7 @@ import ReviewHoldBadge from '@/components/ReviewHoldBadge'
 import LiveChecklistViewer from '@/components/LiveChecklistViewer'
 import { formatCents } from '@/lib/pricing'
 import { sortJobsActiveFirst } from '@/lib/sortJobs'
+import { isOnMainList, monthStartUtc, vancouverNowYM } from '@/lib/jobMonths'
 
 export const dynamic = 'force-dynamic'
 
@@ -67,6 +68,10 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     .order('scheduled_for', { ascending, nullsFirst: false })
 
   const jobs = sortJobsActiveFirst(jobsRaw ?? [], ascending)
+  // The list on screen: active + this month + anything still needing attention.
+  // Older finished, paid drives live under "Past months". Totals use `jobs`.
+  const listMonthStartMs = monthStartUtc(vancouverNowYM()).getTime()
+  const listJobs = jobs.filter((j) => isOnMainList(j, listMonthStartMs, { checkApproval: true }))
 
   // Undo window: for 20 minutes after an admin completes a job (e.g. a
   // force-complete), its card shows an "Undo complete" button. The button
@@ -244,6 +249,9 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
           <Link href="/admin/applications" className="text-sm text-gray-600 hover:text-gray-900">
             Applications
           </Link>
+          <Link href="/admin/past" className="text-sm text-gray-600 hover:text-gray-900">
+            Past months
+          </Link>
           <Link href="/admin/archived" className="text-sm text-gray-600 hover:text-gray-900">
             Archived
           </Link>
@@ -363,11 +371,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
           </div>
         </div>
         <div className="space-y-3">
-          {jobs?.length === 0 && (
+          {listJobs.length === 0 && (
             <p className="text-sm text-gray-400 py-8 text-center">No jobs in the system yet.</p>
           )}
 
-          {jobs?.map((job) => {
+          {listJobs.map((job) => {
             const isFinished = job.status === 'completed' || job.status === 'cancelled'
             const isTrackable = ['assigned', 'picked_up', 'in_progress', 'delivered'].includes(job.status)
             const linkHref = isFinished
