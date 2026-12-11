@@ -9,6 +9,7 @@ type BreakdownLine = { key: string; label: string; amountCents: number; fromBrea
 const BREAKDOWN_LABELS: [string, string][] = [
   ['gasCostCents', 'Fuel'],
   ['mealCostCents', 'Meals'],
+  ['carWashCents', 'Car wash'],
   ['wearAndTearCents', 'Wear & tear'],
   ['trailerFeeCents', 'Trailer fee'],
   ['hotelCents', 'Hotel'],
@@ -40,9 +41,18 @@ export default function AdminQuoteEditor({
   const [error, setError] = useState('')
 
   const [lines, setLines] = useState<BreakdownLine[]>(() => {
+    // "Other extras" in the saved breakdown is the SUM of every additional
+    // charge, and each charge is also listed on its own below. Showing both
+    // counted every charge twice (a $106 bus fare became $212 in the lines
+    // total). Keep only the part of "extras" the individual charges don't
+    // already explain (older quotes saved without a charge list).
+    const chargesTotal = initialCharges.reduce((sum, c) => sum + c.dealerAmountCents, 0)
     const fromBreakdown: BreakdownLine[] = BREAKDOWN_LABELS
-      .filter(([key]) => initialBreakdown && initialBreakdown[key])
-      .map(([key, label]) => ({ key, label, amountCents: initialBreakdown![key], fromBreakdown: true }))
+      .map(([key, label]) => {
+        const raw = initialBreakdown?.[key] ?? 0
+        return { key, label, amountCents: key === 'extrasDealerCents' ? Math.max(0, raw - chargesTotal) : raw, fromBreakdown: true }
+      })
+      .filter((l) => l.amountCents)
     const fromCharges: BreakdownLine[] = initialCharges.map((c, i) => ({
       key: `charge-${i}`,
       label: c.description,

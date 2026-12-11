@@ -205,8 +205,23 @@ export async function lookupFerry({ originAddress, destinationAddress, actualDri
   // ones that don't connect to the mainland at all, so the real crossing
   // (Departure Bay, Duke Point, Swartz Bay) is further down the ranking.
   const candidateLimit = crossesWater ? 14 : 4
-  const originCandidates = rankedTerminals(originCoords).filter((t) => t.distanceKm <= 60).slice(0, candidateLimit)
-  const destCandidates = rankedTerminals(destCoords).filter((t) => t.distanceKm <= 60).slice(0, candidateLimit)
+  let originCandidates = rankedTerminals(originCoords).filter((t) => t.distanceKm <= 60).slice(0, candidateLimit)
+  let destCandidates = rankedTerminals(destCoords).filter((t) => t.distanceKm <= 60).slice(0, candidateLimit)
+
+  // Fallback for a destination deep on the island (Port Hardy is ~340 km from
+  // the nearest crossing), where nothing is within 60 km of the address: every
+  // terminal on each address's own side of the water becomes a candidate, and
+  // the best pair is still chosen by real driving time below. Only used when
+  // the normal nearby search finds nothing, so trips that already work (Duncan,
+  // Victoria...) are unaffected.
+  let widened = false
+  const sameSide = (c: { lat: number; lng: number }, ref: { lat: number; lng: number }) => isFerryIsolated(c.lat, c.lng) === isFerryIsolated(ref.lat, ref.lng)
+  const widen = () => {
+    widened = true
+    originCandidates = rankedTerminals(originCoords).filter((t) => sameSide(t, originCoords))
+    destCandidates = rankedTerminals(destCoords).filter((t) => sameSide(t, destCoords))
+  }
+  if (crossesWater && (originCandidates.length === 0 || destCandidates.length === 0)) widen()
 
   if (originCandidates.length === 0 || destCandidates.length === 0) {
     const nearestOrigin = rankedTerminals(originCoords)[0]
@@ -231,16 +246,24 @@ export async function lookupFerry({ originAddress, destinationAddress, actualDri
 
   // Collect every connected pair of candidate terminals (closest pairs first).
   type Match = { origin: (typeof originCandidates)[number]; dest: (typeof destCandidates)[number]; route: Route }
-  const matches: Match[] = []
-  for (const o of originCandidates) {
-    for (const d of destCandidates) {
-      if (o.code === d.code) continue
-      const route =
-        routes.find((r) => r.fromTerminalCode === o.code && r.toTerminalCode === d.code) ??
-        routes.find((r) => r.fromTerminalCode === d.code && r.toTerminalCode === o.code)
-      if (!route || route.sailings.some((s) => s.vesselStatus?.includes('No sailings'))) continue
-      matches.push({ origin: o, dest: d, route })
+  const collectMatches = (): Match[] => {
+    const found: Match[] = []
+    for (const o of originCandidates) {
+      for (const d of destCandidates) {
+        if (o.code === d.code) continue
+        const route =
+          routes.find((r) => r.fromTerminalCode === o.code && r.toTerminalCode === d.code) ??
+          routes.find((r) => r.fromTerminalCode === d.code && r.toTerminalCode === o.code)
+        if (!route || route.sailings.some((s) => s.vesselStatus?.includes('No sailings'))) continue
+        found.push({ origin: o, dest: d, route })
+      }
     }
+    return found
+  }
+  let matches = collectMatches()
+  if (crossesWater && matches.length === 0 && !widened) {
+    widen()
+    matches = collectMatches()
   }
   matches.sort((a, b) => a.origin.distanceKm + a.dest.distanceKm - (b.origin.distanceKm + b.dest.distanceKm))
 
