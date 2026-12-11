@@ -487,8 +487,14 @@ export default function EditJobPage() {
     // likely how a real job ended up with duplicate charges on its bill.
     if (calculating) return
     const effectiveScheduledFor = scheduledForOverride ?? scheduledFor
-    const effectiveAutoSelect = forceFlying ? false : autoSelectReturnMethod
-    const effectiveFlyingBack = forceFlying ? true : flyingBack
+    // A flight price + hours typed in by the admin is an explicit choice of how
+    // the driver gets home: it must win over the automatic "cheapest return
+    // method" comparison (which otherwise kept picking a bus because the flight
+    // search couldn't see the carrier), so the bus/Uber/ferry options are not
+    // added alongside it.
+    const flightOverrideActive = flightPriceOverride.trim() !== '' && flightHoursOverride.trim() !== ''
+    const effectiveAutoSelect = forceFlying || flightOverrideActive ? false : autoSelectReturnMethod
+    const effectiveFlyingBack = forceFlying || flightOverrideActive ? true : flyingBack
     setCalcError('')
     setDecisionNote('')
     const isCourierJob = ['Courier / Package', 'Parts Delivery', 'Parts Pickup'].includes(jobTypes.find((jt) => jt.id === jobTypeId)?.name ?? '')
@@ -889,6 +895,7 @@ export default function EditJobPage() {
         // re-running the comparison and silently overwriting the choice.
         if (effectiveFlyingBack) {
           setEffectiveOneWayReturn(true)
+          if (flightOverrideActive) setFlyingBack(true)
           // If the caller already has a freshly-priced flight for this exact
           // date (e.g. from the nearby-dates comparison panel), use it as-is
           // instead of re-searching — live flight inventory/pricing can shift
@@ -899,7 +906,11 @@ export default function EditJobPage() {
           if (flyCharges) {
             const fc = ferryCharge('oneway-vehicle')
             finalCharges = fc ? [...manualCharges, ...flyCharges, fc] : [...manualCharges, ...flyCharges]
-            setDecisionNote('Short trip, flying back (manually selected).')
+            setDecisionNote(
+              flightOverrideActive
+                ? 'Flight price and hours entered manually — used as the way home instead of auto-selecting a bus or other option.'
+                : 'Short trip, flying back (manually selected).'
+            )
           } else {
             // Live flight search is flaky enough that a re-search (e.g. from
             // just clicking "Calculate distance & cost" again) can come back
