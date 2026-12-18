@@ -195,6 +195,7 @@ export default async function AdminPayrollPage({ searchParams }: { searchParams:
       paidCents: (payout ? payCents : 0) + receiptsPaidCents,
       owedCents: (payout ? 0 : payCents) + (receiptsCents - receiptsPaidCents),
       paidAt: payout?.paid_at ?? lastReceiptPaidAt,
+      payOwedCents: payout ? 0 : payCents,
     }
     const list = monthRowsByDriver.get(j.driver_id) ?? []
     list.push(row)

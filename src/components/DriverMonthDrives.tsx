@@ -4,6 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { formatCents } from '@/lib/pricing'
 import { shortJobId } from '@/lib/shortId'
+import MarkJobPaidButton from '@/components/MarkJobPaidButton'
 
 export type MonthDriveRow = {
   id: string
@@ -22,6 +23,8 @@ export type MonthDriveRow = {
   owedCents: number
   /** when it was paid (the payout date, else the latest receipt reimbursement date) */
   paidAt: string | null
+  /** pay still unpaid for this drive (0 once a payout covers it) */
+  payOwedCents: number
 }
 
 function shortDate(iso: string | null): string {
@@ -99,7 +102,12 @@ export default function DriverMonthDrives({
                     <td className="py-1.5 pr-3 text-right whitespace-nowrap text-green-700">{formatCents(r.paidCents)}</td>
                     <td className={`py-1.5 pr-3 text-right whitespace-nowrap font-medium ${r.owedCents > 0 ? 'text-amber-700' : 'text-gray-400'}`}>{formatCents(r.owedCents)}</td>
                     <td className="py-1.5 text-right whitespace-nowrap text-gray-700">
-                      {r.paidAt ? shortDate(r.paidAt) : <span className="text-amber-700">Not paid</span>}
+                      {r.owedCents > 0 ? (
+                        <div className="flex flex-col items-end gap-1">
+                          {r.paidAt ? shortDate(r.paidAt) : <span className="text-amber-700">Not paid</span>}
+                          <MarkJobPaidButton jobId={r.id} payCents={r.payOwedCents} owedCents={r.owedCents} />
+                        </div>
+                      ) : r.paidAt ? shortDate(r.paidAt) : <span className="text-amber-700">Not paid</span>}
                     </td>
                   </tr>
                 ))}
