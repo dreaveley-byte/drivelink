@@ -14,6 +14,7 @@ export default function MarkPaidButton({
   reimbursementsCents,
   drawsCents,
   netOwedCents,
+  priorPayouts = [],
 }: {
   driverId: string
   driverName: string | null
@@ -23,6 +24,8 @@ export default function MarkPaidButton({
   reimbursementsCents: number
   drawsCents: number
   netOwedCents: number
+  /** payouts already recorded for this same driver and period */
+  priorPayouts?: { paidAt: string; amountCents: number }[]
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -30,6 +33,7 @@ export default function MarkPaidButton({
   const [notes, setNotes] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [confirmAgain, setConfirmAgain] = useState(false)
 
   async function submit() {
     const cents = Math.round(parseFloat(amount) * 100)
@@ -75,6 +79,20 @@ export default function MarkPaidButton({
               Earnings {formatCents(earningsCents)} + reimbursements {formatCents(reimbursementsCents)}
               {drawsCents > 0 && ` − advances ${formatCents(drawsCents)}`}
             </p>
+            {priorPayouts.length > 0 && (
+              <div className="text-xs bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-2 mb-3">
+                <p className="font-medium">A payment for this same period is already recorded:</p>
+                {priorPayouts.map((p, i) => (
+                  <p key={i}>
+                    {formatCents(p.amountCents)} on {new Date(p.paidAt).toLocaleDateString('en-CA', { dateStyle: 'medium', timeZone: 'America/Vancouver' })}
+                  </p>
+                ))}
+                <label className="flex items-start gap-2 mt-1.5">
+                  <input type="checkbox" checked={confirmAgain} onChange={(e) => setConfirmAgain(e.target.checked)} className="mt-0.5" />
+                  <span>This is a new, separate payment — record it as well.</span>
+                </label>
+              </div>
+            )}
             {error && <p className="text-xs text-red-600 mb-2">{error}</p>}
             <label className="block text-xs text-gray-500 mb-1">Amount actually paid ($)</label>
             <input
@@ -99,7 +117,7 @@ export default function MarkPaidButton({
             <div className="flex gap-2">
               <button
                 onClick={submit}
-                disabled={saving}
+                disabled={saving || (priorPayouts.length > 0 && !confirmAgain)}
                 className="flex-1 bg-green-600 text-white text-sm font-medium py-2 rounded-lg hover:bg-green-700 disabled:opacity-50"
               >
                 {saving ? 'Saving…' : 'Confirm paid'}

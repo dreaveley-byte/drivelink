@@ -9,6 +9,8 @@ import AddDrawButton from '@/components/AddDrawButton'
 import DateRangeFilter from '@/components/DateRangeFilter'
 import DriverPayrollJobs, { type PayrollJobRow, type PayrollDrawRow } from '@/components/DriverPayrollJobs'
 import DriverOutstandingDrives from '@/components/DriverOutstandingDrives'
+import DriverMonthDrives, { type MonthDriveRow } from '@/components/DriverMonthDrives'
+import { monthStartUtc, nextMonth, ymLabel, type YearMonth } from '@/lib/jobMonths'
 import { formatCents } from '@/lib/pricing'
 
 export const dynamic = 'force-dynamic'
@@ -109,7 +111,7 @@ export default async function AdminPayrollPage({ searchParams }: { searchParams:
   // whether a drive finished before this period was ever paid.
   const { data: payouts } = await supabase
     .from('driver_payouts')
-    .select('driver_id, period_start, period_end, paid_at')
+    .select('driver_id, period_start, period_end, paid_at, amount_paid_cents')
 
   // Drives finished BEFORE this period that haven't been paid. The summary
   // function only counts the selected period's earnings, but it counts every
@@ -140,6 +142,64 @@ export default async function AdminPayrollPage({ searchParams }: { searchParams:
         .in('job_id', earlierIds)
         .eq('status', 'approved')
     : { data: [] as { job_id: string; submitted_by: string | null; amount_cents: number; reimbursement_paid_at: string | null }[] }
+
+  // Every drive the drivers finished in the month on screen (the month of the
+  // period's end date, never a future month), for the "Drives in <month>" list.
+  const monthRefStr = weekEndStr > todayStr ? todayStr : weekEndStr
+  const monthYM: YearMonth = { y: Number(monthRefStr.slice(0, 4)), m: Number(monthRefStr.slice(5, 7)) }
+  const monthJobsStart = monthStartUtc(monthYM).toISOString()
+  const monthJobsEnd = monthStartUtc(nextMonth(monthYM)).toISOString()
+  const { data: monthJobsRaw } = await supabase
+    .from('jobs')
+    .select('id, driver_id, completed_at, final_driver_pay_cents, estimated_driver_pay_cents, admin_pay_override_cents, admin_idle_hours_driver_cents, idle_fee_cents, performance_bonus_cents, performance_bonus_override_cents, performance_bonus_eligible, customer_full_name, pickup_address, dropoff_address, organizations(name)')
+    .eq('status', 'completed')
+    .is('archived_at', null)
+    .not('driver_id', 'is', null)
+    .gte('completed_at', monthJobsStart)
+    .lt('completed_at', monthJobsEnd)
+    .order('completed_at', { ascending: true })
+  const monthJobs = (monthJobsRaw ?? []) as unknown as PeriodJob[]
+  const monthJobIds = monthJobs.map((j) => j.id)
+  const { data: monthExpenses } = monthJobIds.length > 0
+    ? await supabase
+        .from('job_expenses')
+        .select('job_id, submitted_by, amount_cents, reimbursement_paid_at')
+        .in('job_id', monthJobIds)
+        .eq('status', 'approved')
+    : { data: [] as { job_id: string; submitted_by: string | null; amount_cents: number; reimbursement_paid_at: string | null }[] }
+
+  const monthRowsByDriver = new Map<string, MonthDriveRow[]>()
+  for (const j of monthJobs) {
+    if (!j.driver_id) continue
+    const dateStr = (j.completed_at ?? '').slice(0, 10)
+    const payout = (payouts ?? []).find((p) => p.driver_id === j.driver_id && p.period_start <= dateStr && dateStr <= p.period_end && (!j.completed_at || !p.paid_at || p.paid_at >= j.completed_at))
+    const receipts = (monthExpenses ?? []).filter((e) => e.job_id === j.id && e.submitted_by === j.driver_id)
+    const receiptsCents = receipts.reduce((sum, e) => sum + e.amount_cents, 0)
+    const receiptsPaid = receipts.filter((e) => e.reimbursement_paid_at)
+    const receiptsPaidCents = receiptsPaid.reduce((sum, e) => sum + e.amount_cents, 0)
+    const payCents =
+      (j.admin_pay_override_cents ?? j.final_driver_pay_cents ?? j.estimated_driver_pay_cents ?? 0) +
+      (j.admin_idle_hours_driver_cents ?? 0) + (j.idle_fee_cents ?? 0) +
+      (j.performance_bonus_override_cents ?? (j.performance_bonus_eligible ? (j.performance_bonus_cents ?? 0) : 0))
+    const lastReceiptPaidAt = receiptsPaid.map((e) => e.reimbursement_paid_at as string).sort().pop() ?? null
+    const org = Array.isArray(j.organizations) ? j.organizations[0] : j.organizations
+    const row: MonthDriveRow = {
+      id: j.id,
+      completedAt: j.completed_at,
+      dealer: org?.name ?? 'Unknown dealer',
+      customer: j.customer_full_name || '-',
+      pickup: j.pickup_address ?? '',
+      dropoff: j.dropoff_address ?? '',
+      payCents,
+      receiptsCents,
+      paidCents: (payout ? payCents : 0) + receiptsPaidCents,
+      owedCents: (payout ? 0 : payCents) + (receiptsCents - receiptsPaidCents),
+      paidAt: payout?.paid_at ?? lastReceiptPaidAt,
+    }
+    const list = monthRowsByDriver.get(j.driver_id) ?? []
+    list.push(row)
+    monthRowsByDriver.set(j.driver_id, list)
+  }
 
   const { data: drawRows } = await supabase
     .from('driver_draws')
@@ -300,8 +360,13 @@ export default async function AdminPayrollPage({ searchParams }: { searchParams:
             const earlierPayCents = earlierRows.reduce((sum, j) => sum + j.basePayCents + j.bonusCents, 0)
             const earliestEarlier = earlierRows.map((j) => (j.completedAt ?? '').slice(0, 10)).filter(Boolean).sort()[0]
             const payoutStart = earliestEarlier && earliestEarlier < weekStartStr ? earliestEarlier : weekStartStr
-            const netOwed = r.net_owed_cents + earlierPayCents
-            const earningsToPay = r.week_earnings_cents + earlierPayCents
+            // Drives in this period that already have a payout recorded: the database's
+            // period earnings ignore payouts, so take them back out here.
+            const paidInPeriodCents = (jobRowsByDriver.get(r.driver_id) ?? [])
+              .filter((j) => !!j.paidAt)
+              .reduce((sum, j) => sum + j.basePayCents + j.bonusCents, 0)
+            const netOwed = r.net_owed_cents + earlierPayCents - paidInPeriodCents
+            const earningsToPay = r.week_earnings_cents + earlierPayCents - paidInPeriodCents
             return (
             <div key={r.driver_id} className="border border-gray-200 rounded-xl p-4">
               <div className="flex items-center justify-between flex-wrap gap-3">
@@ -330,10 +395,13 @@ export default async function AdminPayrollPage({ searchParams }: { searchParams:
                     reimbursementsCents={r.outstanding_reimbursements_cents}
                     drawsCents={r.unsettled_draws_cents}
                     netOwedCents={netOwed}
+                    priorPayouts={(payouts ?? [])
+                      .filter((p) => p.driver_id === r.driver_id && p.period_start === payoutStart && p.period_end === weekEnd.toISOString().slice(0, 10))
+                      .map((p) => ({ paidAt: p.paid_at, amountCents: p.amount_paid_cents }))}
                   />
                 </div>
               </div>
-              <div className={`grid grid-cols-2 ${earlierRows.length > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3 text-xs mt-3 pt-3 border-t border-gray-100`}>
+              <div className={`grid grid-cols-2 ${earlierRows.length > 0 ? 'sm:grid-cols-6' : 'sm:grid-cols-5'} gap-3 text-xs mt-3 pt-3 border-t border-gray-100`}>
                 <DriverPayrollJobs
                   label={`Jobs ${periodUnit}`}
                   jobs={jobRowsByDriver.get(r.driver_id) ?? []}
@@ -362,7 +430,12 @@ export default async function AdminPayrollPage({ searchParams }: { searchParams:
                     {r.unsettled_draws_cents > 0 ? `−${formatCents(r.unsettled_draws_cents)}` : formatCents(0)}
                   </p>
                 </div>
-                <div className={`col-span-2 ${earlierRows.length > 0 ? 'sm:col-span-5' : 'sm:col-span-4'} flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-gray-100`}>
+                <DriverMonthDrives
+                  monthLabel={ymLabel(monthYM)}
+                  rows={monthRowsByDriver.get(r.driver_id) ?? []}
+                  panelSpanClass={earlierRows.length > 0 ? 'sm:col-span-6' : 'sm:col-span-5'}
+                />
+                <div className={`col-span-2 ${earlierRows.length > 0 ? 'sm:col-span-6' : 'sm:col-span-5'} flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-gray-100`}>
                   <div>
                     {r.pending_job_count > 0 && (
                       <span className="text-amber-600">
